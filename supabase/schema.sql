@@ -85,8 +85,8 @@ INSERT INTO campaign_settings (
     pix_qr_image_url
 ) VALUES (
     'joao_recomecar',
-    'Rifa Solidária — Ajude o João a Recomeçar! 🙏',
-    'Estamos realizando uma RIFA SOLIDÁRIA para ajudar o João a dar um novo passo depois do acidente.
+    'Rifa Solidária — Ajude o João Carletti a Recomeçar! 🙏',
+    'Estamos realizando uma RIFA SOLIDÁRIA para ajudar o João Carletti a dar um novo passo depois do acidente.
 
 Nosso objetivo é arrecadar o valor necessário para comprarmos uma máquina para assar frango, possibilitando que ele possa voltar a trabalhar e reconstruir sua rotina com dignidade e esperança. ❤️',
     '🎁 Um lindo kit com produtos de cuidados pessoais, café e chocolates — tudo preparado com muito carinho!',
