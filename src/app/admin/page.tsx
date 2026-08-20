@@ -42,8 +42,9 @@ export default function AdminPage() {
   }, []);
 
   useEffect(() => {
-    const authSession = sessionStorage.getItem('rifa_admin_auth');
-    if (authSession === 'true') {
+    const localAuth = localStorage.getItem('rifa_admin_auth');
+    const sessionAuth = sessionStorage.getItem('rifa_admin_auth');
+    if (localAuth === 'true' || sessionAuth === 'true') {
       setIsAuthenticated(true);
       loadAdminData();
     } else {
@@ -57,6 +58,7 @@ export default function AdminPage() {
   };
 
   const handleLogout = () => {
+    localStorage.removeItem('rifa_admin_auth');
     sessionStorage.removeItem('rifa_admin_auth');
     setIsAuthenticated(false);
   };
