@@ -1,69 +1,231 @@
-import Image from "next/image";
+'use client';
 
-export default function Home() {
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { Ticket, Order, CampaignSettings } from '@/lib/types';
+import {
+  getTickets,
+  getOrders,
+  getCampaignSettings,
+} from '@/lib/api';
+import { supabase, isSupabaseConfigured } from '@/lib/supabase/client';
+import { Header } from '@/components/Header';
+import { TicketGrid } from '@/components/TicketGrid';
+import { FloatingSelectionBar } from '@/components/FloatingSelectionBar';
+import { CheckoutModal } from '@/components/CheckoutModal';
+import { MyNumbersModal } from '@/components/MyNumbersModal';
+import { Heart, Loader2, RefreshCw } from 'lucide-react';
+
+export default function PublicRafflePage() {
+  const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [settings, setSettings] = useState<CampaignSettings | null>(null);
+  const [selectedNumbers, setSelectedNumbers] = useState<number[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  // Modals
+  const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [isMyNumbersOpen, setIsMyNumbersOpen] = useState(false);
+
+  // Load initial data
+  const loadData = useCallback(async () => {
+    try {
+      const [fetchedSettings, fetchedTickets, fetchedOrders] = await Promise.all([
+        getCampaignSettings(),
+        getTickets(),
+        getOrders(),
+      ]);
+
+      setSettings(fetchedSettings);
+      setTickets(fetchedTickets);
+      setOrders(fetchedOrders);
+    } catch (err) {
+      console.error('Erro ao carregar dados:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadData();
+
+    // Supabase Realtime Listener if configured
+    const client = supabase;
+    if (isSupabaseConfigured && client) {
+      const channel = client
+        .channel('public:tickets_and_orders')
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'tickets' },
+          (payload) => {
+            if (payload.new && typeof payload.new === 'object' && 'number' in payload.new) {
+              const updatedTicket = payload.new as Ticket;
+              setTickets((prev) =>
+                prev.map((t) => (t.number === updatedTicket.number ? updatedTicket : t))
+              );
+            } else {
+              loadData();
+            }
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'orders' },
+          () => {
+            getOrders().then(setOrders);
+          }
+        )
+        .subscribe();
+
+      return () => {
+        client.removeChannel(channel);
+      };
+    } else {
+      // Local event listeners for demo / development sync
+      const handleLocalTicketsUpdated = (e: Event) => {
+        const customEvent = e as CustomEvent<Ticket[]>;
+        if (customEvent.detail) setTickets(customEvent.detail);
+      };
+      const handleLocalOrdersUpdated = (e: Event) => {
+        const customEvent = e as CustomEvent<Order[]>;
+        if (customEvent.detail) setOrders(customEvent.detail);
+      };
+      window.addEventListener('rifa_tickets_updated', handleLocalTicketsUpdated);
+      window.addEventListener('rifa_orders_updated', handleLocalOrdersUpdated);
+
+      return () => {
+        window.removeEventListener('rifa_tickets_updated', handleLocalTicketsUpdated);
+        window.removeEventListener('rifa_orders_updated', handleLocalOrdersUpdated);
+      };
+    }
+  }, [loadData]);
+
+  // Toggle single number selection
+  const handleToggleNumber = (num: number) => {
+    setSelectedNumbers((prev) => {
+      if (prev.includes(num)) {
+        return prev.filter((n) => n !== num);
+      }
+      return [...prev, num];
+    });
+  };
+
+  // Quick select random available numbers
+  const handleSelectRandom = (count: number) => {
+    const availableNumbers = tickets
+      .filter((t) => t.status === 'available' && !selectedNumbers.includes(t.number))
+      .map((t) => t.number);
+
+    if (availableNumbers.length === 0) return;
+
+    // Shuffle and pick
+    const shuffled = [...availableNumbers].sort(() => 0.5 - Math.random());
+    const picked = shuffled.slice(0, count);
+
+    setSelectedNumbers((prev) => [...prev, ...picked]);
+  };
+
+  // Clear selection
+  const handleClearSelection = () => {
+    setSelectedNumbers([]);
+  };
+
+  // Order success callback
+  const handleOrderSuccess = (reservedNumbers: number[]) => {
+    // Deselect reserved numbers
+    setSelectedNumbers((prev) => prev.filter((n) => !reservedNumbers.includes(n)));
+    // Refresh tickets
+    loadData();
+  };
+
+  // Computed totals for header
+  const { totalPaidAmount, totalPaidCount, totalAvailableCount } = useMemo(() => {
+    let paidAmount = 0;
+    let paidCount = 0;
+    let availableCount = 0;
+    const price = settings?.ticket_price || 25;
+
+    tickets.forEach((t) => {
+      if (t.status === 'paid') {
+        paidAmount += price;
+        paidCount++;
+      } else if (t.status === 'available') {
+        availableCount++;
+      }
+    });
+
+    return {
+      totalPaidAmount: paidAmount,
+      totalPaidCount: paidCount,
+      totalAvailableCount: availableCount,
+    };
+  }, [tickets, settings]);
+
+  if (loading || !settings) {
+    return (
+      <div className="min-h-screen bg-stone-950 flex flex-col items-center justify-center text-white space-y-4">
+        <Loader2 className="w-10 h-10 animate-spin text-amber-500" />
+        <p className="text-sm font-semibold text-stone-300">Carregando Rifa Solidária...</p>
+      </div>
+    );
+  }
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <div className="min-h-screen bg-stone-100 dark:bg-stone-950 text-stone-900 dark:text-stone-100 pb-32">
+      {/* Header with campaign info & progress */}
+      <Header
+        settings={settings}
+        totalPaidAmount={totalPaidAmount}
+        totalPaidCount={totalPaidCount}
+        totalAvailableCount={totalAvailableCount}
+        onOpenMyNumbers={() => setIsMyNumbersOpen(true)}
+      />
+
+      {/* Main Grid */}
+      <main>
+        <TicketGrid
+          tickets={tickets}
+          selectedNumbers={selectedNumbers}
+          onToggleNumber={handleToggleNumber}
+          onSelectRandom={handleSelectRandom}
+          onClearSelection={handleClearSelection}
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
       </main>
+
+      {/* Floating Bottom Bar (appears when numbers are selected) */}
+      <FloatingSelectionBar
+        selectedNumbers={selectedNumbers}
+        ticketPrice={settings.ticket_price}
+        onProceed={() => setIsCheckoutOpen(true)}
+        onClear={handleClearSelection}
+      />
+
+      {/* Checkout Modal */}
+      <CheckoutModal
+        isOpen={isCheckoutOpen}
+        onClose={() => setIsCheckoutOpen(false)}
+        selectedNumbers={selectedNumbers}
+        ticketPrice={settings.ticket_price}
+        settings={settings}
+        onOrderSuccess={handleOrderSuccess}
+      />
+
+      {/* My Numbers Modal */}
+      <MyNumbersModal
+        isOpen={isMyNumbersOpen}
+        onClose={() => setIsMyNumbersOpen(false)}
+        orders={orders}
+        tickets={tickets}
+      />
+
+      {/* Footer */}
+      <footer className="mt-20 py-8 text-center text-xs text-stone-400 border-t border-stone-200 dark:border-stone-800/60 max-w-5xl mx-auto px-4 space-y-2">
+        <div className="flex items-center justify-center gap-1 text-stone-500 dark:text-stone-400">
+          Feito com <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500" /> em prol do João Carletti
+        </div>
+        <div>
+          Campanha transparente • Sorteio realizado ao vivo após a confirmação dos números
+        </div>
+      </footer>
     </div>
   );
 }
